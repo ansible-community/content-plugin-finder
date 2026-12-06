@@ -229,8 +229,8 @@ Explicit imports can reference extensionless files or files with other suffixes.
 Extensionless `tasks/main` and `handlers/main` entry points are also scanned.
 Role dependencies declared in `meta/main.yml`, `meta/main.yaml`, or `meta/main`
 are also detected, including those in integration targets. Ansible `!unsafe`
-and `!vault` scalar tags are tolerated; vault contents are not decrypted or
-used as role names.
+scalars, lists, and mappings are read as literal YAML data. Ansible `!vault`
+scalars are treated as opaque data.
 Crawler output keeps the role name as written. Impact indexing prefixes short
 names with the local collection FQCN (for example, `agent` becomes
 `acme.widgets.agent`). Literal

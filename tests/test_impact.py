@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -265,6 +266,93 @@ def test_cli_impact_from_stdin(tmp_path: Path, monkeypatch, capsys):
     assert "integration\ttests/integration/targets/thing_test" in out
 
 
+def _commit_file_move(root: Path, source: str, destination: str) -> None:
+    (root / source).parent.mkdir(parents=True, exist_ok=True)
+    (root / destination).parent.mkdir(parents=True, exist_ok=True)
+    (root / source).write_text("original content\n", encoding="utf-8")
+    git = [
+        "git",
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgsign=false",
+    ]
+    for args in (
+        ["init", "-q"],
+        ["config", "diff.renames", "true"],
+        ["add", "."],
+        ["commit", "-qm", "Before move"],
+        ["mv", source, destination],
+        ["commit", "-qm", "Move file"],
+    ):
+        subprocess.run([*git, *args], cwd=root, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("diff_args", [[], ["--two-dot"]], ids=["three-dot", "two-dot"])
+def test_cli_impact_role_file_move(tmp_path: Path, capsys, diff_args: list[str]):
+    root = _mini_collection(tmp_path)
+    source = "roles/agent/templates/service.j2"
+    destination = "docs/service.j2"
+    _commit_file_move(root, source, destination)
+
+    assert (
+        main(
+            [
+                "--impact",
+                str(root),
+                "--base",
+                "HEAD^",
+                "--format",
+                "json",
+                "--workers",
+                "1",
+                *diff_args,
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    molecule = "extensions/molecule/thing_mock"
+    integration = "tests/integration/targets/thing_test"
+    reason = f"role:acme.widgets.agent via {source}"
+    assert report["changed_files"] == [destination]
+    assert report["affected_roles"] == ["acme.widgets.agent"]
+    assert report["molecule_scenarios"] == [molecule]
+    assert report["integration_targets"] == [integration]
+    assert report["reasons"] == {molecule: [reason], integration: [reason]}
+
+
+def test_cli_impact_scenario_file_move(tmp_path: Path, capsys):
+    root = _mini_collection(tmp_path)
+    molecule = "extensions/molecule/thing_mock"
+    destination = f"{molecule}/data.txt"
+    _commit_file_move(root, "extensions/molecule/other/data.txt", destination)
+
+    assert (
+        main(
+            [
+                "--impact",
+                str(root),
+                "--base",
+                "HEAD^",
+                "--format",
+                "json",
+                "--workers",
+                "1",
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["changed_files"] == [destination]
+    assert report["affected_roles"] == []
+    assert report["molecule_scenarios"] == [molecule]
+    assert report["integration_targets"] == []
+    assert report["reasons"] == {molecule: [f"changed:{destination}"]}
+
+
 @pytest.mark.parametrize(
     "changed",
     [
@@ -489,7 +577,13 @@ def test_role_key_value_arguments_select_molecule_and_integration(
 
 
 @pytest.mark.parametrize(
-    "tagged_value", ["!unsafe literal", "!vault encrypted-placeholder"]
+    "tagged_value",
+    [
+        "!unsafe literal",
+        "!unsafe [one, two]",
+        "!unsafe {one: two}",
+        "!vault encrypted-placeholder",
+    ],
 )
 def test_role_impact_preserves_references_with_ansible_tags(
     tmp_path: Path, tagged_value: str

@@ -65,10 +65,17 @@ class _VariableImport:
 
 
 class _RoleLoader(yaml.SafeLoader):
-    """Read Ansible scalars without evaluating templates or decrypting vaults."""
+    """Read Ansible YAML without evaluating templates or decrypting vaults."""
+
+    def construct_unsafe(self, node: yaml.Node) -> Any:
+        if isinstance(node, yaml.SequenceNode):
+            return self.construct_yaml_seq(node)
+        if isinstance(node, yaml.MappingNode):
+            return self.construct_yaml_map(node)
+        return self.construct_scalar(node)
 
 
-_RoleLoader.add_constructor("!unsafe", _RoleLoader.construct_scalar)
+_RoleLoader.add_constructor("!unsafe", _RoleLoader.construct_unsafe)
 # Encrypted values are opaque and must never become role names or import paths.
 _RoleLoader.add_constructor("!vault", lambda loader, node: None)
 

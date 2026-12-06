@@ -16,21 +16,46 @@ def list_changed_files(
     Uses three-dot ``base...head`` (merge-base) by default, which is what you
     want for PR CI. Set ``merge_base=False`` for two-dot ``base head``.
     """
-    repo = repo.resolve()
+    changed, _ = list_changed_files_with_rename_sources(
+        repo, base=base, head=head, merge_base=merge_base
+    )
+    return changed
+
+
+def list_changed_files_with_rename_sources(
+    repo: Path,
+    *,
+    base: str,
+    head: str = "HEAD",
+    merge_base: bool = True,
+) -> tuple[list[str], list[str]]:
+    """Return the usual changed paths and the old paths of detected renames."""
+    args = ["git", "diff", "--name-status", "--diff-filter=ACMRD"]
     if merge_base:
-        args = ["git", "diff", "--name-only", "--diff-filter=ACMRD", f"{base}...{head}"]
+        args.append(f"{base}...{head}")
     else:
-        args = ["git", "diff", "--name-only", "--diff-filter=ACMRD", base, head]
+        args.extend((base, head))
 
     try:
-        out = subprocess.check_output(args, cwd=repo, stderr=subprocess.PIPE, text=True)
+        out = subprocess.check_output(
+            args, cwd=repo.resolve(), stderr=subprocess.PIPE, text=True
+        )
     except subprocess.CalledProcessError as exc:
         err = (exc.stderr or "").strip() or str(exc)
         raise RuntimeError(f"git diff failed: {err}") from exc
     except FileNotFoundError as exc:
         raise RuntimeError("git executable not found") from exc
 
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    changed = []
+    rename_sources = []
+    for line in out.splitlines():
+        status, *paths = line.split("\t")
+        if not paths:
+            continue
+        changed.append(paths[-1].strip())
+        if status.startswith("R"):
+            rename_sources.append(paths[0].strip())
+    return changed, rename_sources
 
 
 def read_changed_files_from_lines(lines: list[str]) -> list[str]:

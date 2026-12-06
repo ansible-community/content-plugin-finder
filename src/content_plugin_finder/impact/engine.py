@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -152,6 +153,7 @@ def compute_impact(
     *,
     collection_root: Path,
     changed_files: list[str],
+    role_rename_sources: Iterable[str] = (),
     parent: Path | None = None,
     depth: int = 4,
     graph: CollectionGraph | None = None,
@@ -211,6 +213,10 @@ def compute_impact(
                     if reason not in reasons[root]:
                         reasons[root].append(reason)
 
+    role_paths = normalized_files + [
+        _normalize_rel(path) for path in role_rename_sources
+    ]
+    for changed in role_paths:
         role = _role_for_file(changed, graph.collection)
         if role is not None:
             affected_roles.add(role)

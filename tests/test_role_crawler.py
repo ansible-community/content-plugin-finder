@@ -187,7 +187,13 @@ def test_role_crawler_key_value_arguments(tmp_path: Path, action, arguments, exp
 
 
 @pytest.mark.parametrize(
-    "tagged_value", ["!unsafe literal", "!vault |\n      encrypted-placeholder"]
+    "tagged_value",
+    [
+        "!unsafe literal",
+        "!unsafe [one, two]",
+        "!unsafe {one: two}",
+        "!vault |\n      encrypted-placeholder",
+    ],
 )
 def test_role_crawler_tolerates_ansible_tags(tmp_path: Path, tagged_value: str):
     source = tmp_path / "playbook.yml"
