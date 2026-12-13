@@ -266,9 +266,8 @@ def test_cli_impact_from_stdin(tmp_path: Path, monkeypatch, capsys):
     assert "integration\ttests/integration/targets/thing_test" in out
 
 
-def _commit_file_move(root: Path, source: str, destination: str) -> None:
+def _commit_file_change(root: Path, source: str, destination: str | None) -> None:
     (root / source).parent.mkdir(parents=True, exist_ok=True)
-    (root / destination).parent.mkdir(parents=True, exist_ok=True)
     (root / source).write_text("original content\n", encoding="utf-8")
     git = [
         "git",
@@ -282,20 +281,40 @@ def _commit_file_move(root: Path, source: str, destination: str) -> None:
     for args in (
         ["init", "-q"],
         ["config", "diff.renames", "true"],
+        ["config", "core.quotePath", "true"],
         ["add", "."],
-        ["commit", "-qm", "Before move"],
-        ["mv", source, destination],
-        ["commit", "-qm", "Move file"],
+        ["commit", "-qm", "Before change"],
     ):
         subprocess.run([*git, *args], cwd=root, check=True, capture_output=True)
+    if destination is None:
+        (root / source).write_text("modified content\n", encoding="utf-8")
+    else:
+        (root / destination).parent.mkdir(parents=True, exist_ok=True)
+        (root / source).rename(root / destination)
+    subprocess.run([*git, "add", "-A"], cwd=root, check=True, capture_output=True)
+    subprocess.run(
+        [*git, "commit", "-qm", "Change file"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
 
 
 @pytest.mark.parametrize("diff_args", [[], ["--two-dot"]], ids=["three-dot", "two-dot"])
-def test_cli_impact_role_file_move(tmp_path: Path, capsys, diff_args: list[str]):
+@pytest.mark.parametrize(
+    "filename,destination",
+    [
+        ("service.j2", "docs/service.j2"),
+        ("café.j2", "docs/service.j2"),
+        ("café.j2", None),
+    ],
+)
+def test_cli_impact_role_file_change(
+    tmp_path: Path, capsys, diff_args: list[str], filename, destination
+):
     root = _mini_collection(tmp_path)
-    source = "roles/agent/templates/service.j2"
-    destination = "docs/service.j2"
-    _commit_file_move(root, source, destination)
+    source = f"roles/agent/templates/{filename}"
+    _commit_file_change(root, source, destination)
 
     assert (
         main(
@@ -317,7 +336,7 @@ def test_cli_impact_role_file_move(tmp_path: Path, capsys, diff_args: list[str])
     molecule = "extensions/molecule/thing_mock"
     integration = "tests/integration/targets/thing_test"
     reason = f"role:acme.widgets.agent via {source}"
-    assert report["changed_files"] == [destination]
+    assert report["changed_files"] == [destination or source]
     assert report["affected_roles"] == ["acme.widgets.agent"]
     assert report["molecule_scenarios"] == [molecule]
     assert report["integration_targets"] == [integration]
@@ -328,7 +347,7 @@ def test_cli_impact_scenario_file_move(tmp_path: Path, capsys):
     root = _mini_collection(tmp_path)
     molecule = "extensions/molecule/thing_mock"
     destination = f"{molecule}/data.txt"
-    _commit_file_move(root, "extensions/molecule/other/data.txt", destination)
+    _commit_file_change(root, "extensions/molecule/other/data.txt", destination)
 
     assert (
         main(

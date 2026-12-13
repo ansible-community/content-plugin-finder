@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -30,31 +31,30 @@ def list_changed_files_with_rename_sources(
     merge_base: bool = True,
 ) -> tuple[list[str], list[str]]:
     """Return the usual changed paths and the old paths of detected renames."""
-    args = ["git", "diff", "--name-status", "--diff-filter=ACMRD"]
+    args = ["git", "diff", "--name-status", "-z", "--diff-filter=ACMRD"]
     if merge_base:
         args.append(f"{base}...{head}")
     else:
         args.extend((base, head))
 
     try:
-        out = subprocess.check_output(
-            args, cwd=repo.resolve(), stderr=subprocess.PIPE, text=True
-        )
+        out = subprocess.check_output(args, cwd=repo.resolve(), stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as exc:
-        err = (exc.stderr or "").strip() or str(exc)
+        err = os.fsdecode(exc.stderr or b"").strip() or str(exc)
         raise RuntimeError(f"git diff failed: {err}") from exc
     except FileNotFoundError as exc:
         raise RuntimeError("git executable not found") from exc
 
     changed = []
     rename_sources = []
-    for line in out.splitlines():
-        status, *paths = line.split("\t")
-        if not paths:
-            continue
-        changed.append(paths[-1].strip())
-        if status.startswith("R"):
-            rename_sources.append(paths[0].strip())
+    # Copies and renames have two path fields. Only a rename loses its source.
+    fields = iter(os.fsdecode(out).split("\0"))
+    while status := next(fields):
+        if status.startswith(("R", "C")):
+            source = next(fields)
+            if status.startswith("R"):
+                rename_sources.append(source)
+        changed.append(next(fields))
     return changed, rename_sources
 
 
