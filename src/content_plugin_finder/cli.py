@@ -19,7 +19,7 @@ from content_plugin_finder.impact.engine import (
     format_impact_text,
 )
 from content_plugin_finder.impact.git import (
-    list_changed_files,
+    list_changed_files_with_rename_sources,
     read_changed_files_from_lines,
 )
 from content_plugin_finder.models import PluginKind
@@ -161,7 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--types",
         type=_parse_kinds,
         default=None,
-        help="Comma-separated plugin kinds: module,filter,lookup",
+        help="Comma-separated kinds: module,filter,lookup,role",
     )
     parser.add_argument(
         "--workers",
@@ -219,12 +219,13 @@ def _run_collection_graph(collection: Path, fmt: str, plugin: str | None) -> int
 def _run_impact(args: argparse.Namespace) -> int:
     collection = args.impact.resolve()
     parent = (args.parent or args.impact).resolve()
+    role_rename_sources: list[str] = []
 
     try:
         if args.from_stdin:
             changed = read_changed_files_from_lines(sys.stdin.readlines())
         elif args.base:
-            changed = list_changed_files(
+            changed, role_rename_sources = list_changed_files_with_rename_sources(
                 collection,
                 base=args.base,
                 head=args.head,
@@ -240,6 +241,7 @@ def _run_impact(args: argparse.Namespace) -> int:
         report = compute_impact(
             collection_root=collection,
             changed_files=changed,
+            role_rename_sources=role_rename_sources,
             parent=parent,
             depth=args.depth,
             workers=args.workers,
@@ -304,6 +306,7 @@ def main(argv: list[str] | None = None) -> int:
             directories,
             kinds=args.types,
             workers=args.workers,
+            parent=args.parent,
         )
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)

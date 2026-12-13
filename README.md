@@ -1,11 +1,11 @@
-# content-plugin-finder
+# content-plugin-finder: Ansible modules, filters, lookups, and roles
 
 > **Unsupported prototype.** This repository is an early experiment under
 > active development. APIs, CLI flags, and behavior may change without notice.
 > There is no support commitment, stability guarantee, or production readiness
 > claim. Use at your own risk.
 
-Find Ansible **modules**, **filters**, and **lookups** used in directories such as Molecule scenarios or ansible-test integration targets, and map git changes to molecule scenarios / ansible-test integration targets that should run.
+Find Ansible **modules**, **filters**, **lookups**, and **roles** used in directories such as Molecule scenarios or ansible-test integration targets, and map git changes to molecule scenarios / ansible-test integration targets that should run.
 
 Uses a pluggable [**crawler subsystem**](#crawler-subsystem).
 
@@ -62,12 +62,12 @@ xdg-open viz/index.html   # or open viz/index.html in your browser
 2. Click **Choose File** / **Load JSON** and select `graph.json` or `impact.json`.
 3. Mode is auto-detected from the JSON shape; you can override with the **Mode** control.
 4. **Plugin dependencies**: pick a **Focus plugin** FQCN (recommended). Click a node for path + owning plugins.
-5. **Impact**: explore changed files → plugins → molecule / integration roots. Counts appear in the toolbar.
+5. **Impact**: explore changed files → plugins or roles → molecule / integration roots. Counts appear in the toolbar.
 
 | Mode                | JSON source                                                  | View                                                                 |
 | ------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------- |
 | Plugin dependencies | `--collection-graph --format json` (full or `--plugin FQCN`) | Focus one FQCN (recommended) or capped “All”; nodes are Python files |
-| Impact              | `--impact --format json`                                     | Changed files → plugin FQCNs → molecule / integration roots          |
+| Impact              | `--impact --format json`                                     | Changed files → plugin or role FQCNs → molecule / integration roots  |
 
 No npm build. The file picker works with `file://` (browsers block `fetch` of local paths).
 
@@ -77,6 +77,7 @@ No npm build. The file picker works with `file://` (browsers block `fetch` of lo
 content-plugin-finder path/to/scenario [path/to/target ...]
 content-plugin-finder --format json --by-directory path/to/scenario
 content-plugin-finder --types module,filter path/to/scenario
+content-plugin-finder --types role path/to/scenario
 content-plugin-finder --list-crawlers
 
 # Discover Molecule scenarios + integration targets under a collection/repo
@@ -99,15 +100,28 @@ the parallelism for the available CPU and memory, or `--workers 1` for serial
 execution. Library calls through `Orchestrator.scan()` remain serial unless
 `workers` is explicitly set.
 
+Static playbook and task imports stay inside each scan root by default. Passing
+`--parent` lets the role crawler follow those imports elsewhere below that directory.
+
 ## Crawler subsystem
 
-| Crawler  | Kind   | Source                                                |
-| -------- | ------ | ----------------------------------------------------- |
-| `module` | module | ansible-content-capture task/module trees             |
-| `filter` | filter | Jinja pipes in YAML scalars                           |
-| `lookup` | lookup | ACC lookup/query tasks + Jinja `lookup()` / `query()` |
+| Crawler  | Kind   | Source                                                                                      |
+| -------- | ------ | ------------------------------------------------------------------------------------------- |
+| `module` | module | ansible-content-capture task/module trees                                                   |
+| `filter` | filter | Jinja pipes in YAML scalars                                                                 |
+| `lookup` | lookup | ACC lookup/query tasks + Jinja `lookup()` / `query()`                                       |
+| `role`   | role   | Role declarations, metadata dependencies, and variable imports from roles in the collection |
 
 Modules and action plugins are reported together as modules (not distinguishable from content alone).
+
+The registered `RoleCrawler` runs through the same orchestrator as the other
+crawlers and is included in default scans. Use `--types role` to scan only roles,
+or combine it with other kinds, such as `--types module,role`.
+
+Role findings appear as `role: <name>` in text output and in the `roles` array
+of merged and per-directory JSON reports. They retain short or fully qualified
+names and include the source YAML file path. Impact analysis consumes these
+findings to build its role-to-scenario/target index.
 
 ## Collection import graph
 
@@ -150,12 +164,53 @@ content-plugin-finder --impact . --base origin/main --emit integration --names-o
 content-plugin-finder --impact . --base origin/main --format json
 ```
 
-Text output (default):
+In an `acme.monitoring` collection, the `agent_custom_config` Molecule scenario
+checks that the agent starts with a custom configuration. The `agent_config`
+integration target tests the module that writes that configuration. Both use the
+`acme.monitoring.agent_config` module and the `acme.monitoring.agent` role.
+
+The default text output lists the selected tests.
 
 ```text
-molecule	extensions/molecule/application_mock
-integration	tests/integration/targets/applications_test
+molecule	extensions/molecule/agent_custom_config
+integration	tests/integration/targets/agent_config
 ```
+
+From the collection checkout, pass a changed file for the plugin and the role
+to see both in the same JSON report.
+
+```bash
+printf '%s\n' plugins/modules/agent_config.py \
+  roles/agent/templates/monitoring-agent.service.j2 \
+  | content-plugin-finder --impact . --from-stdin --format json
+```
+
+```json
+{
+  "collection": "acme.monitoring",
+  "changed_files": [
+    "plugins/modules/agent_config.py",
+    "roles/agent/templates/monitoring-agent.service.j2"
+  ],
+  "affected_plugins": ["acme.monitoring.agent_config"],
+  "affected_roles": ["acme.monitoring.agent"],
+  "molecule_scenarios": ["extensions/molecule/agent_custom_config"],
+  "integration_targets": ["tests/integration/targets/agent_config"],
+  "reasons": {
+    "extensions/molecule/agent_custom_config": [
+      "plugin:acme.monitoring.agent_config via plugins/modules/agent_config.py",
+      "role:acme.monitoring.agent via roles/agent/templates/monitoring-agent.service.j2"
+    ],
+    "tests/integration/targets/agent_config": [
+      "plugin:acme.monitoring.agent_config via plugins/modules/agent_config.py",
+      "role:acme.monitoring.agent via roles/agent/templates/monitoring-agent.service.j2"
+    ]
+  }
+}
+```
+
+`affected_plugins` and `affected_roles` are always present. Each uses an empty
+list when its content type is unaffected.
 
 In CI, pass the PR **base SHA** (or fetch the target branch). Bare `git diff` without a base is not reliable on shallow/detached checkouts. Three-dot `base...head` is the default; use `--two-dot` for `base head`.
 
@@ -166,7 +221,10 @@ git changed files
         │     (path layout works even if discovery depth missed the root)
         ├─ shared molecule file      → all discovered molecule scenarios
         │     (e.g. extensions/molecule/requirements.yml)
-        └─ collection .py            → file_to_plugins → FQCNs
+        ├─ roles/<role>/...          → collection role FQCN
+        │       │
+        │       └─ role index → molecule scenarios / integration targets
+        └─ collection .py            → file_to_plugins → plugin FQCNs
                 │
                 └─ content index → molecule scenarios / integration targets
 ```
@@ -175,6 +233,21 @@ Direct path matches cover scenario and integration-target edits themselves, not 
 plugin→content reverse mapping. Shared files under a `molecule/` directory (outside
 any scenario) select every discovered molecule scenario. Deleted paths are included
 in the git diff (`ACMRD`).
+
+### Role-aware selection
+
+A change anywhere under `roles/<role>/` in the Ansible collection selects
+discovered Molecule scenarios and ansible-test integration targets that depend on
+that role. A Git rename can also affect the role that lost the file.
+
+The crawler detects play-level `roles:`, `include_role` and `import_role` tasks,
+and role metadata dependencies. Literal `vars_files` and `include_vars` imports
+can establish a dependency on the whole role. A Molecule scenario that loads the
+`agent` role’s defaults is selected when an `agent` template changes. Impact
+analysis also follows dependencies between roles in the same collection.
+
+Analysis is static. See the supported syntax, file search order, and variable
+import rules in the [role crawler guide](docs/role-crawling.md).
 
 ### Running Molecule or ansible-test from the list
 
@@ -280,6 +353,8 @@ impact = compute_impact(
 )
 print(impact.molecule_scenarios)
 print(impact.integration_targets)
+print(impact.affected_plugins)
+print(impact.affected_roles)
 ```
 
 ## LICENSE
