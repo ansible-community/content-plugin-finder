@@ -133,3 +133,7 @@ caller-dependent search paths outside that context are beyond static analysis.
 Dependency traversal stays within the Ansible collection being analyzed. Analysis
 reads YAML without running Ansible, merging variables, decrypting vaults, or
 evaluating templates.
+
+If the YAML parser rejects a file because of malformed syntax or an invalid
+timestamp, the crawler skips that file and continues scanning the others.
+It may miss dependencies declared only in the skipped file.
