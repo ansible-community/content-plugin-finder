@@ -1,11 +1,11 @@
-# content-plugin-finder: Ansible modules, filters, lookups, and roles
+# content-plugin-finder
 
 > **Unsupported prototype.** This repository is an early experiment under
 > active development. APIs, CLI flags, and behavior may change without notice.
 > There is no support commitment, stability guarantee, or production readiness
 > claim. Use at your own risk.
 
-Find Ansible **modules**, **filters**, **lookups**, and **roles** used in directories such as Molecule scenarios or ansible-test integration targets, and map git changes to molecule scenarios / ansible-test integration targets that should run.
+Find Ansible **modules**, **filters**, **lookups**, **inventory plugins**, **connection plugins**, and **roles** in test content. Map Git changes to the Molecule scenarios and ansible-test integration targets that should run.
 
 Uses a pluggable [**crawler subsystem**](#crawler-subsystem).
 
@@ -77,6 +77,7 @@ No npm build. The file picker works with `file://` (browsers block `fetch` of lo
 content-plugin-finder path/to/scenario [path/to/target ...]
 content-plugin-finder --format json --by-directory path/to/scenario
 content-plugin-finder --types module,filter path/to/scenario
+content-plugin-finder --types inventory,connection --by-directory path/to/target
 content-plugin-finder --types role path/to/scenario
 content-plugin-finder --list-crawlers
 
@@ -111,6 +112,8 @@ Static playbook and task imports stay inside each scan root by default. Passing
 | `filter` | filter | Jinja pipes in YAML scalars                                                                 |
 | `lookup` | lookup | ACC lookup/query tasks + Jinja `lookup()` / `query()`                                       |
 | `role`   | role   | Role declarations, metadata dependencies, and variable imports from roles in the collection |
+| `inventory` | inventory | Top-level `plugin:` declarations in YAML inventory sources and templates |
+| `connection` | connection | Play, block and task `connection:` keywords and `ansible_connection` variables in YAML and INI inventories |
 
 Modules and action plugins are reported together as modules (not distinguishable from content alone).
 
@@ -122,6 +125,34 @@ Role findings appear as `role: <name>` in text output and in the `roles` array
 of merged and per-directory JSON reports. They retain short or fully qualified
 names and include the source YAML file path. Impact analysis consumes these
 findings to build its role-to-scenario/target index.
+
+### Inventory and connection declarations
+
+Both crawlers run by default. Text reports use `inventory` and `connection`.
+The `inventories` and `connections` arrays in merged and per-directory JSON
+include the original names and source locations.
+
+The finder scans YAML files in each root, including `files/`, playbooks and
+Molecule inventory variables. It also reads INI group and host assignments in
+`.ini` files, `hosts`, `inventory` and inventory templates. For example, the
+following declarations each identify a plugin in a different source file.
+
+```yaml
+# files/test.vms.yml
+plugin: vmware.vmware.vms
+```
+
+```ini
+# templates/inventory.j2
+[remote:vars]
+ansible_connection=amazon.aws.aws_ssm
+```
+
+Discovery is static. The finder reads literal names in `.j2` templates without
+rendering Jinja or executing scripts. It skips computed names and templates
+whose structure cannot be parsed. The role, inventory and connection crawlers
+treat `!unsafe` values as literal data and skip `!vault` values while retaining
+other declarations in the same document.
 
 ## Collection import graph
 
@@ -137,8 +168,8 @@ Output is **per plugin** (FQCN): entry files (module + action when both exist) p
 **transitive** in-collection dependency closure (`depends_on_files`). Direct
 file→import edges remain available in the JSON under `plugins` / `imports`.
 
-Plugin identity is always the **FQCN** `{namespace}.{name}.{plugin}` from `galaxy.yml`
-plus the short plugin name (e.g. `ansible.platform.application`).
+The graph groups plugins by **FQCN** `{namespace}.{name}.{plugin}` using the
+collection identity from `galaxy.yml` and the short plugin name.
 `--plugin application` is accepted as a short alias and resolved to that FQCN.
 
 | Kind   | Short name source (then prefixed with collection FQCN)                           |
@@ -147,6 +178,8 @@ plus the short plugin name (e.g. `ansible.platform.application`).
 | action | `ActionModule.MODULE_NAME`, else matching `plugins/modules/<stem>.py`, else stem |
 | filter | keys from `FilterModule.filters()` (one file may expose many filters)            |
 | lookup | `DOCUMENTATION` `name:` / file stem                                              |
+| inventory | File stem under `plugins/inventory/` |
+| connection | File stem under `plugins/connection/` |
 
 ## Impact (git changes → tests to run)
 
@@ -224,7 +257,7 @@ git changed files
         ├─ roles/<role>/...          → collection role FQCN
         │       │
         │       └─ role index → molecule scenarios / integration targets
-        └─ collection .py            → file_to_plugins → plugin FQCNs
+        └─ collection .py            → plugin kinds and FQCNs
                 │
                 └─ content index → molecule scenarios / integration targets
 ```
@@ -233,6 +266,31 @@ Direct path matches cover scenario and integration-target edits themselves, not 
 plugin→content reverse mapping. Shared files under a `molecule/` directory (outside
 any scenario) select every discovered molecule scenario. Deleted paths are included
 in the git diff (`ACMRD`).
+
+### Inventory and connection impact
+
+Impact analysis matches both plugin kind and FQCN. A short name is resolved
+within the scanned collection. For example, changing the `amazon.aws.aws_ssm`
+connection plugin leaves tests that only call the same-named lookup unselected.
+Changes to shared Python dependencies, including files under
+`plugins/inventory_utils/`, select consumers of each affected plugin.
+
+From a `vmware.vmware` checkout, this command selects `inventory_vms` because
+its inventory declares `plugin: vmware.vmware.vms`.
+
+```bash
+echo plugins/inventory/vms.py | content-plugin-finder --impact . \
+  --from-stdin --emit integration --names-only
+```
+
+For these two plugin kinds, integration targets inherit declarations from
+siblings listed in their `aliases` file as `needs/target/<name>`, including
+transitive dependencies. For example, the `connection_aws_ssm_*` targets
+in `amazon.aws` inherit the connection from `setup_connection_aws_ssm`.
+The `hidden` helper remains visible in direct scans and is omitted from these
+plugin selections. A declared dependency counts even if a script never invokes
+it, so an unused dependency can cause an extra test to run. Targets without
+an `aliases` file participate normally.
 
 ### Role-aware selection
 

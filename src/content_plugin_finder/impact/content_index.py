@@ -22,6 +22,8 @@ class ContentIndex:
     role_to_roots: dict[str, list[str]] = field(default_factory=dict)
     # absolute root path -> relpath
     roots: dict[str, str] = field(default_factory=dict)
+    # (plugin kind, FQCN) -> runnable roots. Keep the name-only view for callers.
+    plugin_key_to_roots: dict[tuple[str, str], list[str]] = field(default_factory=dict)
 
 
 def classify_root(root: Path, parent: Path) -> str:
@@ -39,6 +41,41 @@ def classify_root(root: Path, parent: Path) -> str:
     if (root / "aliases").is_file() or (root / "tasks").is_dir():
         return "integration"
     return "unknown"
+
+
+def _target_consumers(targets: set[Path]) -> dict[Path, set[Path]]:
+    """Map each target to visible consumers, following sibling needs/target edges."""
+    hidden: set[Path] = set()
+    dependencies: dict[Path, set[Path]] = defaultdict(set)
+    for target in targets:
+        aliases = target / "aliases"
+        if aliases.is_symlink():
+            continue
+        try:
+            lines = aliases.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            continue
+        for line in lines:
+            alias = line.partition("#")[0].strip()
+            if alias == "hidden":
+                hidden.add(target)
+            elif alias.startswith("needs/target/"):
+                name = alias.removeprefix("needs/target/")
+                if name and "/" not in name and "\\" not in name:
+                    dependency = target.parent / name
+                    if dependency in targets:
+                        dependencies[target].add(dependency)
+
+    consumers: dict[Path, set[Path]] = defaultdict(set)
+    for consumer in targets - hidden:
+        pending = [consumer]
+        while pending:
+            target = pending.pop()
+            if consumer in consumers[target]:
+                continue
+            consumers[target].add(consumer)
+            pending.extend(dependencies[target])
+    return consumers
 
 
 def build_content_index(
@@ -60,7 +97,7 @@ def build_content_index(
     )
 
     index = ContentIndex(collection=collection)
-    plugin_to_roots: dict[str, set[str]] = defaultdict(set)
+    typed_roots: dict[tuple[str, str], set[str]] = defaultdict(set)
     role_to_roots: dict[str, set[str]] = defaultdict(set)
 
     for abs_dir, dir_report in report.directories.items():
@@ -78,19 +115,37 @@ def build_content_index(
                 role = name if "." in name else f"{collection}.{name}"
                 role_to_roots[role].add(rel)
 
-        names: list[str] = []
-        for group in (dir_report.modules, dir_report.filters, dir_report.lookups):
-            names.extend(p.name for p in group)
+    targets = {
+        Path(path)
+        for path, rel in index.roots.items()
+        if index.root_kinds[rel] == "integration"
+    }
+    consumers = _target_consumers(targets)
+    for abs_dir, dir_report in report.directories.items():
+        root = Path(abs_dir)
+        for plugin_kind, group in dir_report.groups().items():
+            if plugin_kind == PluginKind.ROLE or not group:
+                continue
+            roots = {index.roots[abs_dir]}
+            if root in targets and plugin_kind in {
+                PluginKind.INVENTORY,
+                PluginKind.CONNECTION,
+            }:
+                roots = {index.roots[str(target)] for target in consumers[root]}
+            if not roots:
+                continue
+            for found in group:
+                name = found.name if "." in found.name else f"{collection}.{found.name}"
+                typed_roots[plugin_kind, name].update(roots)
 
-        for name in names:
-            plugin_to_roots[name].add(rel)
-            # Also index FQCN form when content used a short name from this collection
-            if "." not in name:
-                plugin_to_roots[f"{collection}.{name}"].add(rel)
-            elif name.startswith(collection + "."):
-                short = name[len(collection) + 1 :]
-                plugin_to_roots[short].add(rel)
-
+    index.plugin_key_to_roots = {
+        key: sorted(roots) for key, roots in sorted(typed_roots.items())
+    }
+    plugin_to_roots: dict[str, set[str]] = defaultdict(set)
+    for (_, name), roots in typed_roots.items():
+        plugin_to_roots[name].update(roots)
+        if name.startswith(collection + "."):
+            plugin_to_roots[name[len(collection) + 1 :]].update(roots)
     index.plugin_to_roots = {k: sorted(v) for k, v in sorted(plugin_to_roots.items())}
     _expand_role_dependencies(
         role_to_roots,

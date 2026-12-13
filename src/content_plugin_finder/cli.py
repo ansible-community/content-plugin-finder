@@ -161,7 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--types",
         type=_parse_kinds,
         default=None,
-        help="Comma-separated kinds: module,filter,lookup,role",
+        help="Comma-separated kinds: " + ",".join(PluginKind),
     )
     parser.add_argument(
         "--workers",

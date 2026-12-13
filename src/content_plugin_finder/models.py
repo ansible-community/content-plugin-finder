@@ -11,6 +11,8 @@ class PluginKind(StrEnum):
     FILTER = "filter"
     LOOKUP = "lookup"
     ROLE = "role"
+    INVENTORY = "inventory"
+    CONNECTION = "connection"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +59,27 @@ class DirectoryReport:
     filters: list[NamedPlugin] = field(default_factory=list)
     lookups: list[NamedPlugin] = field(default_factory=list)
     roles: list[NamedPlugin] = field(default_factory=list)
+    inventories: list[NamedPlugin] = field(default_factory=list)
+    connections: list[NamedPlugin] = field(default_factory=list)
+
+    def groups(self) -> dict[PluginKind, list[NamedPlugin]]:
+        return {
+            PluginKind.MODULE: self.modules,
+            PluginKind.FILTER: self.filters,
+            PluginKind.LOOKUP: self.lookups,
+            PluginKind.ROLE: self.roles,
+            PluginKind.INVENTORY: self.inventories,
+            PluginKind.CONNECTION: self.connections,
+        }
+
+    @classmethod
+    def from_buckets(
+        cls, directory: Path, buckets: dict[PluginKind, dict[str, NamedPlugin]]
+    ) -> DirectoryReport:
+        report = cls(directory=directory)
+        for kind, group in report.groups().items():
+            group.extend(sorted(buckets[kind].values(), key=lambda p: p.name))
+        return report
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -64,6 +87,8 @@ class DirectoryReport:
             "filters": [p.to_dict() for p in self.filters],
             "lookups": [p.to_dict() for p in self.lookups],
             "roles": [p.to_dict() for p in self.roles],
+            "inventories": [p.to_dict() for p in self.inventories],
+            "connections": [p.to_dict() for p in self.connections],
         }
 
 
@@ -73,49 +98,19 @@ class ScanReport:
 
     def merged(self) -> DirectoryReport:
         by_kind: dict[PluginKind, dict[str, NamedPlugin]] = {
-            PluginKind.MODULE: {},
-            PluginKind.FILTER: {},
-            PluginKind.LOOKUP: {},
-            PluginKind.ROLE: {},
+            kind: {} for kind in PluginKind
         }
         for dir_report in self.directories.values():
-            for kind, plugins in (
-                (PluginKind.MODULE, dir_report.modules),
-                (PluginKind.FILTER, dir_report.filters),
-                (PluginKind.LOOKUP, dir_report.lookups),
-                (PluginKind.ROLE, dir_report.roles),
-            ):
+            for kind, plugins in dir_report.groups().items():
                 for plugin in plugins:
-                    existing = by_kind[kind].get(plugin.name)
-                    if existing is None:
-                        by_kind[kind][plugin.name] = NamedPlugin(
-                            name=plugin.name,
-                            locations=list(plugin.locations),
-                        )
-                    else:
-                        existing.locations.extend(plugin.locations)
-
-        def sorted_plugins(d: dict[str, NamedPlugin]) -> list[NamedPlugin]:
-            return [by_kind_entry for _, by_kind_entry in sorted(d.items())]
-
-        return DirectoryReport(
-            directory=Path("."),
-            modules=sorted_plugins(by_kind[PluginKind.MODULE]),
-            filters=sorted_plugins(by_kind[PluginKind.FILTER]),
-            lookups=sorted_plugins(by_kind[PluginKind.LOOKUP]),
-            roles=sorted_plugins(by_kind[PluginKind.ROLE]),
-        )
+                    existing = by_kind[kind].setdefault(
+                        plugin.name, NamedPlugin(name=plugin.name)
+                    )
+                    existing.locations.extend(plugin.locations)
+        return DirectoryReport.from_buckets(Path("."), by_kind)
 
     def to_dict(self, by_directory: bool = False) -> dict[str, Any]:
-        merged = self.merged()
-        data: dict[str, Any] = {
-            "all": {
-                "modules": [p.to_dict() for p in merged.modules],
-                "filters": [p.to_dict() for p in merged.filters],
-                "lookups": [p.to_dict() for p in merged.lookups],
-                "roles": [p.to_dict() for p in merged.roles],
-            }
-        }
+        data: dict[str, Any] = {"all": self.merged().to_dict()}
         if by_directory:
             data["directories"] = {
                 path: report.to_dict()

@@ -13,6 +13,7 @@ PLUGIN_DIRS = (
     "filter",
     "lookup",
     "inventory",
+    "inventory_utils",
     "connection",
     "callback",
     "doc_fragments",

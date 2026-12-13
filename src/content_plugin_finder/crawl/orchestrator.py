@@ -95,10 +95,7 @@ class Orchestrator:
     @staticmethod
     def _to_directory_report(root: Path, findings: list[Finding]) -> DirectoryReport:
         buckets: dict[PluginKind, dict[str, NamedPlugin]] = {
-            PluginKind.MODULE: {},
-            PluginKind.FILTER: {},
-            PluginKind.LOOKUP: {},
-            PluginKind.ROLE: {},
+            kind: {} for kind in PluginKind
         }
         for finding in findings:
             bucket = buckets[finding.kind]
@@ -110,13 +107,4 @@ class Orchestrator:
                 Location(path=finding.path, line=finding.line, source=finding.source)
             )
 
-        def sorted_named(d: dict[str, NamedPlugin]) -> list[NamedPlugin]:
-            return [d[name] for name in sorted(d)]
-
-        return DirectoryReport(
-            directory=root.resolve(),
-            modules=sorted_named(buckets[PluginKind.MODULE]),
-            filters=sorted_named(buckets[PluginKind.FILTER]),
-            lookups=sorted_named(buckets[PluginKind.LOOKUP]),
-            roles=sorted_named(buckets[PluginKind.ROLE]),
-        )
+        return DirectoryReport.from_buckets(root.resolve(), buckets)
