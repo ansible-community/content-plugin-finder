@@ -66,7 +66,7 @@ def build_yaml_scalar_index(root: Path) -> tuple[list[YamlScalar], list[str]]:
             continue
         try:
             documents = list(yaml.safe_load_all(text))
-        except yaml.YAMLError as exc:
+        except (ValueError, yaml.YAMLError) as exc:
             errors.append(f"{path}: YAML parse error: {exc}")
             continue
         for doc in documents:

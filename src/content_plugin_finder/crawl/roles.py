@@ -489,7 +489,7 @@ def _parse_source(path: Path) -> _ParsedReferences:
         documents = list(
             yaml.load_all(path.read_text(encoding="utf-8"), Loader=_RoleLoader)
         )
-    except (OSError, UnicodeError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):
         return result
     for document in documents:
         result.variables.update(_variable_references(document))
@@ -517,8 +517,18 @@ _CollectionIdentity = tuple[Path, str]
 
 
 def _source_role(path: Path, collection: _CollectionIdentity | None) -> Path | None:
-    owner = _role_owner(path, collection[0]) if collection else None
-    return collection[0] / "roles" / owner if collection and owner else None
+    if not collection or not _below(path, collection[0]):
+        return None
+    root = collection[0]
+    parts = path.relative_to(root).parts
+    # ansible-test runs targets with tasks as roles, but they do not own
+    # collection role FQCNs. Keep this context separate from _role_owner.
+    if len(parts) > 4 and parts[:3] == ("tests", "integration", "targets"):
+        target = root.joinpath(*parts[:4])
+        if (target / "tasks").is_dir():
+            return target
+    owner = _role_owner(path, root)
+    return root / "roles" / owner if owner else None
 
 
 class RoleCrawler(Crawler):
@@ -555,30 +565,31 @@ class RoleCrawler(Crawler):
         parsed: dict[Path, _ParsedReferences],
         variable_data: set[Path],
     ) -> tuple[list[Finding], set[Path]]:
-        candidates = sorted(
-            path.resolve()
-            for path in root.rglob("*")
-            if path.is_file()
-            and (
+        candidates: dict[Path, Path | None] = {}
+        for path in root.rglob("*"):
+            if not path.is_file() or not (
                 path.suffix.lower() in _YAML_SUFFIXES
                 or _is_role_metadata(path)
                 or (path.name == "main" and path.parent.name in {"tasks", "handlers"})
-            )
-        )
-        for path in candidates:
-            if _below(path, parent) and path not in parsed:
+            ):
+                continue
+            path = path.resolve()
+            if not _below(path, parent):
+                continue
+            role = _source_role(path, collection)
+            # Explicit imports can still enqueue executable files in these directories.
+            if role and path.relative_to(role).parts[0] in {"files", "templates"}:
+                continue
+            candidates[path] = role
+            if path not in parsed:
                 parsed[path] = _parse_source(path)
         # Resolve declarations in playbooks before incidental task-shaped YAML.
         # Imported executable children are also processed before fallback seeds.
-        candidates.sort(
-            key=lambda path: (
-                not parsed.get(path, _ParsedReferences(set(), set(), set())).playbook,
-                str(path),
-            )
-        )
         queue = deque(
-            (path, (), path.parent, _source_role(path, collection))
-            for path in candidates
+            (path, (), path.parent, candidates[path])
+            for path in sorted(
+                candidates, key=lambda p: (not parsed[p].playbook, str(p))
+            )
         )
         current_data: set[Path] = set()
         visited: set[tuple[Path, tuple[Path, ...], Path, Path | None]] = set()

@@ -1056,3 +1056,59 @@ def test_reviewed_variable_import_cases_select_whole_role(tmp_path, case, worker
         workers=workers,
     )
     assert unrelated.molecule_scenarios == []
+
+
+def test_nested_integration_role_variable_directory(tmp_path: Path):
+    root = _mini_collection(tmp_path)
+    target = "tests/integration/targets/thing_test"
+    (root / target / "vars").mkdir()
+    tasks = root / target / "tasks"
+    (tasks / "role.yml").write_text("- import_tasks: nested/check.yml\n")
+    (tasks / "nested").mkdir()
+    (tasks / "nested/check.yml").write_text(
+        "- include_vars:\n    dir: ../../../../../roles/agent/defaults\n"
+    )
+    defaults = root / "roles/agent/defaults"
+    defaults.mkdir()
+    (defaults / "main.yml").write_text("enabled: true\n")
+
+    report = compute_impact(
+        collection_root=root, changed_files=["roles/agent/templates/unit.j2"], workers=1
+    )
+    assert report.integration_targets == [target]
+
+
+@pytest.mark.parametrize("directory", ["files", "templates"])
+def test_role_payload_requires_explicit_import(tmp_path: Path, directory: str):
+    root = _mini_collection(tmp_path)
+    role = root / "roles/agent"
+    (role / directory).mkdir()
+    (role / directory / "example.yml").write_text("- include_role: {name: example}\n")
+
+    def consumers():
+        return compute_impact(
+            collection_root=root,
+            changed_files=["roles/example/tasks/main.yml"],
+            workers=1,
+        ).molecule_scenarios
+
+    assert consumers() == []
+    (role / "tasks/main.yml").write_text(
+        f"- import_tasks: ../{directory}/example.yml\n"
+    )
+    assert consumers() == ["extensions/molecule/thing_mock"]
+
+
+@pytest.mark.parametrize(
+    "directory", ["roles/agent/tasks", "extensions/molecule/thing_mock"]
+)
+def test_invalid_timestamp_preserves_valid_role_dependencies(
+    tmp_path: Path, directory: str
+):
+    root = _mini_collection(tmp_path)
+    (root / directory / "bad.yml").write_text("date: 2026-02-30\n")
+    (root / "roles/agent/tasks/main.yml").write_text("- import_role: {name: leaf}\n")
+    report = compute_impact(
+        collection_root=root, changed_files=["roles/leaf/tasks/main.yml"], workers=1
+    )
+    assert report.molecule_scenarios == ["extensions/molecule/thing_mock"]

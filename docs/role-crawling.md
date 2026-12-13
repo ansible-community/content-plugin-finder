@@ -64,6 +64,8 @@ Molecule scenario.
 | `include_vars: file` | The current role when applicable, then the task's source directory, then the playbook base directory. Each context tries `vars/` first, using an explicit `vars/` prefix only once.        |
 | `include_vars: dir`  | Relative to the current role's `vars/` directory, or relative to the role root if the path already starts with `vars/`. Outside a role, paths are relative to the task's source directory. |
 
+Role-based ansible-test integration targets use the target directory as the
+role root for variable searches. This does not make the target a collection role.
 Nested task imports retain their role and playbook context. Importing a new
 playbook establishes a new base. Intermediate task-include directories affect
 task import lookup only.
@@ -115,7 +117,9 @@ example, a Molecule scenario using `acme.widgets.wrapper` is selected when
 `acme.widgets.agent` changes if `wrapper` depends on `agent`.
 
 Each reachable role in the collection is scanned once, including all of its YAML
-task files. Role scans and their static task and playbook imports stay inside the
+task files. The crawler skips bundled files under a role's `files/` and
+`templates/` directories unless a task or playbook explicitly imports them.
+Role scans and their static task and playbook imports stay inside the
 collection root, even when `--parent` narrows test discovery to a directory such as
 `extensions/`. Library callers building an index with a narrower parent should
 pass `collection_root` to `build_content_index`.
