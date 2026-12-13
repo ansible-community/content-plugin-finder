@@ -1058,6 +1058,37 @@ def test_reviewed_variable_import_cases_select_whole_role(tmp_path, case, worker
     assert unrelated.molecule_scenarios == []
 
 
+def test_script_target_with_tasks_resolves_variable_directory_from_playbook(
+    tmp_path: Path,
+):
+    (tmp_path / "galaxy.yml").write_text("namespace: acme\nname: widgets\n")
+    defaults = tmp_path / "roles/agent/defaults"
+    defaults.mkdir(parents=True)
+    (defaults / "main.yml").write_text("enabled: true\n")
+    target = tmp_path / "tests/integration/targets/demo"
+    (target / "tasks").mkdir(parents=True)
+    (target / "runme.sh").write_text("#!/bin/sh\nansible-playbook test.yml\n")
+    (target / "runme.sh").chmod(0o755)
+    (target / "test.yml").write_text(
+        "- hosts: localhost\n"
+        "  tasks:\n"
+        "    - include_vars:\n"
+        "        dir: ../../../../roles/agent/defaults\n"
+        "    - import_tasks: tasks/check.yml\n"
+    )
+    (target / "tasks/check.yml").write_text("- assert: {that: enabled}\n")
+
+    report = compute_impact(
+        collection_root=tmp_path,
+        changed_files=["roles/agent/templates/unit.j2"],
+        workers=1,
+    )
+    assert report.integration_targets == ["tests/integration/targets/demo"]
+    assert report.reasons["tests/integration/targets/demo"] == [
+        "role:acme.widgets.agent via roles/agent/templates/unit.j2"
+    ]
+
+
 def test_nested_integration_role_variable_directory(tmp_path: Path):
     root = _mini_collection(tmp_path)
     target = "tests/integration/targets/thing_test"

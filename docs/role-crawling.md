@@ -66,6 +66,10 @@ Molecule scenario.
 
 Role-based ansible-test integration targets use the target directory as the
 role root for variable searches. This does not make the target a collection role.
+If a target contains `runme.sh`, the crawler treats it as a script target even
+when it has a `tasks/` directory. In standalone playbooks, relative
+`include_vars: dir` paths resolve from the directory containing the task.
+
 Nested task imports retain their role and playbook context. Importing a new
 playbook establishes a new base. Intermediate task-include directories affect
 task import lookup only.

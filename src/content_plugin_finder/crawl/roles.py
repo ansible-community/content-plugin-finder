@@ -521,10 +521,12 @@ def _source_role(path: Path, collection: _CollectionIdentity | None) -> Path | N
         return None
     root = collection[0]
     parts = path.relative_to(root).parts
-    # ansible-test runs targets with tasks as roles, but they do not own
-    # collection role FQCNs. Keep this context separate from _role_owner.
+    # A runme.sh target can use tasks/ for standalone playbook imports.
+    # Only role-based targets supply a role root for variable searches.
     if len(parts) > 4 and parts[:3] == ("tests", "integration", "targets"):
         target = root.joinpath(*parts[:4])
+        if (target / "runme.sh").is_file():
+            return None
         if (target / "tasks").is_dir():
             return target
     owner = _role_owner(path, root)
