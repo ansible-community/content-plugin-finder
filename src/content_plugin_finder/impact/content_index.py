@@ -4,6 +4,8 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 from content_plugin_finder.crawl.orchestrator import Orchestrator, default_workers
 from content_plugin_finder.discover import discover_scan_roots
 from content_plugin_finder.models import PluginKind
@@ -78,6 +80,33 @@ def _target_consumers(targets: set[Path]) -> dict[Path, set[Path]]:
     return consumers
 
 
+def _lookup_redirects(collection_root: Path, collection: str) -> dict[str, str]:
+    """Map lookup aliases to direct redirects within this collection."""
+    runtime = collection_root / "meta" / "runtime.yml"
+    try:
+        if not runtime.is_file() or not runtime.resolve().is_relative_to(
+            collection_root
+        ):
+            return {}
+        routes = yaml.safe_load(runtime.read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+
+    for key in ("plugin_routing", "lookup"):
+        routes = routes.get(key) if isinstance(routes, dict) else None
+    if not isinstance(routes, dict):
+        return {}
+
+    redirects: dict[str, str] = {}
+    for alias, route in routes.items():
+        if not isinstance(alias, str) or "." in alias or not isinstance(route, dict):
+            continue
+        destination = route.get("redirect")
+        if isinstance(destination, str) and destination.startswith(f"{collection}."):
+            redirects[f"{collection}.{alias}"] = destination
+    return redirects
+
+
 def build_content_index(
     parent: Path,
     *,
@@ -88,6 +117,7 @@ def build_content_index(
     collection_root: Path | None = None,
 ) -> ContentIndex:
     parent = parent.resolve()
+    collection_root = (collection_root or parent).resolve()
     scan_roots = discover_scan_roots(parent, depth)
     report = Orchestrator().scan(
         scan_roots,
@@ -121,6 +151,7 @@ def build_content_index(
         if index.root_kinds[rel] == "integration"
     }
     consumers = _target_consumers(targets)
+    lookup_redirects = _lookup_redirects(collection_root, collection)
     for abs_dir, dir_report in report.directories.items():
         root = Path(abs_dir)
         for plugin_kind, group in dir_report.groups().items():
@@ -137,6 +168,8 @@ def build_content_index(
             for found in group:
                 name = found.name if "." in found.name else f"{collection}.{found.name}"
                 typed_roots[plugin_kind, name].update(roots)
+                if plugin_kind == PluginKind.LOOKUP and name in lookup_redirects:
+                    typed_roots[plugin_kind, lookup_redirects[name]].update(roots)
 
     index.plugin_key_to_roots = {
         key: sorted(roots) for key, roots in sorted(typed_roots.items())
@@ -149,7 +182,7 @@ def build_content_index(
     index.plugin_to_roots = {k: sorted(v) for k, v in sorted(plugin_to_roots.items())}
     _expand_role_dependencies(
         role_to_roots,
-        collection_root=(collection_root or parent).resolve(),
+        collection_root=collection_root,
         collection=collection,
         workers=workers,
     )

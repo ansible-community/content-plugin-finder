@@ -189,6 +189,43 @@ def test_hidden_helper_aliases_and_lookup_collision(collection, workers):
     ).reasons
 
 
+def test_lookup_redirect_matches_short_and_qualified_aliases(collection):
+    lookup = "plugins/lookup/parameter.py"
+    connection = "plugins/connection/session.py"
+    _write(collection / lookup)
+    _write(collection / connection)
+    _write(
+        collection / "meta/runtime.yml",
+        """plugin_routing:
+  lookup:
+    session:
+      redirect: acme.cloud.parameter
+""",
+    )
+    for target, name in [("short", "session"), ("qualified", "acme.cloud.session")]:
+        _write(
+            collection / TARGETS / target / "tasks/main.yml",
+            f"""- debug:
+    msg: "{{{{ lookup('{name}', 'key') }}}}"
+""",
+        )
+
+    report = compute_impact(
+        collection_root=collection, changed_files=[lookup], workers=1
+    )
+    assert report.integration_targets == [f"{TARGETS}/qualified", f"{TARGETS}/short"]
+    assert report.affected_plugins == ["acme.cloud.parameter"]
+    assert report.reasons == {
+        target: [f"plugin:acme.cloud.parameter via {lookup}"]
+        for target in report.integration_targets
+    }
+
+    report = compute_impact(
+        collection_root=collection, changed_files=[connection], workers=1
+    )
+    assert report.integration_targets == []
+
+
 def test_same_name_providers_keep_distinct_transitive_dependencies(collection):
     root = collection
     shared = "plugins/module_utils/common.py"
