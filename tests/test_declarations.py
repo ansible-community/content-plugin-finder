@@ -76,6 +76,42 @@ def test_template_branches_and_embedded_ini_examples(tmp_path):
     assert report.connections == []
 
 
+def test_conditional_template_locations(tmp_path):
+    source = tmp_path / "inventory.yml.j2"
+    source.write_text(
+        "defaults: &defaults {plugin: overridden}\n<<: *defaults\n"
+        "{% if flag %}\nplugin: !unsafe acme.cloud.first\n"
+        "{% else %}\nplugin: acme.cloud.second\n{% endif %}\n"
+        "---\nall:\n"
+        "{% if flag %}\n  vars:\n    ansible_connection: first\n"
+        "{% else %}\n  vars:\n    ansible_connection: second\n{% endif %}\n"
+    )
+    report = Orchestrator().scan([tmp_path], kinds=KINDS).merged()
+    assert [
+        (p.name, loc.path, loc.line) for p in report.inventories for loc in p.locations
+    ] == [
+        ("acme.cloud.first", str(source), 4),
+        ("acme.cloud.second", str(source), 6),
+    ]
+    assert [
+        (p.name, loc.path, loc.line) for p in report.connections for loc in p.locations
+    ] == [("first", str(source), 12), ("second", str(source), 15)]
+
+
+def test_conditional_template_ignores_computed_and_vaulted_alternatives(tmp_path):
+    (tmp_path / "hosts.j2").write_text(
+        "all:\n  vars:\n"
+        "{% if flag %}\n    ansible_connection: literal\n"
+        "{% elif other %}\n    ansible_connection: !vault secret\n"
+        "{% else %}\n    ansible_connection: acme.cloud.{{ name }}\n{% endif %}\n"
+    )
+    (tmp_path / "plain.yml").write_text("plugin: overridden\nplugin: actual\n")
+    report = Orchestrator().scan([tmp_path], kinds=KINDS).merged()
+    assert [p.name for p in report.inventories] == ["actual"]
+    assert [p.name for p in report.connections] == ["literal"]
+    assert report.connections[0].locations[0].line == 4
+
+
 def test_templates_and_ini_locations(tmp_path):
     (tmp_path / "inventory.yml.j2").write_text(
         "{# plugin: ignored #}\nplugin: 'acme.cloud.hosts' # comment\n"

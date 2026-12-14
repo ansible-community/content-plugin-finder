@@ -24,6 +24,40 @@ def collection(tmp_path):
     return tmp_path
 
 
+def test_conditional_template_impact(collection):
+    for kind, key in [("inventory", "plugin"), ("connection", "ansible_connection")]:
+        for name in ("first", "second"):
+            _write(collection / f"plugins/{kind}/{name}.py")
+        _write(
+            collection / TARGETS / kind / "templates/hosts.j2",
+            "{% if flag %}\n"
+            f"{key}: acme.cloud.first\n"
+            "{% else %}\n"
+            f"{key}: acme.cloud.second\n"
+            "{% endif %}\n",
+        )
+
+    graph = build_collection_graph(collection)
+    index = build_content_index(collection, collection=graph.collection, workers=1)
+    for kind in ("inventory", "connection"):
+        for names in [("first",), ("second",), ("first", "second")]:
+            files = [f"plugins/{kind}/{name}.py" for name in names]
+            report = compute_impact(
+                collection_root=collection,
+                graph=graph,
+                content_index=index,
+                changed_files=files,
+            )
+            target = f"{TARGETS}/{kind}"
+            assert report.integration_targets == [target]
+            assert report.reasons == {
+                target: [
+                    f"plugin:acme.cloud.{name} via plugins/{kind}/{name}.py"
+                    for name in names
+                ]
+            }
+
+
 def test_plain_yaml_inventory_and_shared_helper(collection):
     root = collection
     helper = "plugins/inventory_utils/_base.py"

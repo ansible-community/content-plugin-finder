@@ -149,7 +149,9 @@ ansible_connection=amazon.aws.aws_ssm
 ```
 
 Discovery is static. The finder reads literal names in `.j2` templates without
-rendering Jinja or executing scripts. It skips computed names and templates
+rendering Jinja or executing scripts. When standalone Jinja control lines
+separate literal declarations, a change to a plugin in either branch can
+select the test. The finder skips computed names and templates
 whose structure cannot be parsed. The role, inventory and connection crawlers
 treat `!unsafe` values as literal data and skip `!vault` values while retaining
 other declarations in the same document.

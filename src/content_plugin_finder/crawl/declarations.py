@@ -57,13 +57,13 @@ def _yaml_findings(path: Path, document: object) -> Iterator[Finding]:
     seen: set[int] = set()
     while pending:
         node, executable = pending.pop()
-        if not isinstance(node, (dict, list)) or id(node) in seen:
+        if not isinstance(node, (LocatedMapping, list)) or id(node) in seen:
             continue
         seen.add(id(node))
         if isinstance(node, list):
             pending.extend((item, executable) for item in reversed(node))
             continue
-        for key, value in node.items():
+        for key, value, line in node.entries:
             if isinstance(value, (dict, list)):
                 if (
                     executable
@@ -81,7 +81,6 @@ def _yaml_findings(path: Path, document: object) -> Iterator[Finding]:
                 kind = PluginKind.CONNECTION
             else:
                 continue
-            line = node.lines.get(key) if isinstance(node, LocatedMapping) else None
             yield Finding(kind, value, str(path), line, f"yaml-{key}")
 
 
@@ -130,6 +129,7 @@ def _scan_declarations(ctx: CrawlContext) -> Iterator[Finding]:
             continue
         if "plugin" not in text and "connection" not in text:
             continue
+        conditional = suffix == ".j2" and "{%" in text
         if suffix == ".j2":
             text = _JINJA.sub(_mask_template, text)
         if suffix == ".ini":
@@ -143,7 +143,7 @@ def _scan_declarations(ctx: CrawlContext) -> Iterator[Finding]:
             and "ansible_connection" in text
         )
         try:
-            documents = load_documents(text, locations=True)
+            documents = load_documents(text, locations=True, template=conditional)
         except (ValueError, yaml.YAMLError):
             if not maybe_ini:
                 ctx.errors.append(f"{path}: invalid YAML declaration source")
