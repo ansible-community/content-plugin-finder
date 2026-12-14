@@ -156,6 +156,35 @@ def test_extensionless_yaml_exclusions(tmp_path):
     assert report.connections == []
 
 
+@pytest.mark.parametrize(
+    "action",
+    ["add_host", "ansible.builtin.add_host", "set_fact", "ansible.builtin.set_fact"],
+)
+def test_variable_action_args(tmp_path, action):
+    (tmp_path / "tasks.yml").write_text(
+        f"- {action}:\n  args:\n    ansible_connection: acme.cloud.first\n"
+        "    connection: ignored\n    plugin: ignored\n"
+        "- args:\n    ansible_connection: second\n"
+        f"  {action}:\n"
+        f"- {action}:\n  args:\n    ansible_connection: '{{{{ dynamic }}}}'\n"
+    )
+    report = Orchestrator().scan([tmp_path], kinds=KINDS).merged()
+    assert report.inventories == []
+    assert [(p.name, loc.line) for p in report.connections for loc in p.locations] == [
+        ("acme.cloud.first", 3),
+        ("second", 7),
+    ]
+
+
+def test_unrelated_action_args(tmp_path):
+    (tmp_path / "tasks.yml").write_text(
+        "- debug:\n  vars: {flag: true}\n  args:\n    ansible_connection: ignored\n"
+        "- other.cloud.set_fact:\n  args:\n    ansible_connection: ignored\n"
+    )
+    report = Orchestrator().scan([tmp_path], kinds=KINDS).merged()
+    assert report.connections == []
+
+
 def test_templates_and_ini_locations(tmp_path):
     (tmp_path / "inventory.yml.j2").write_text(
         "{# plugin: ignored #}\nplugin: 'acme.cloud.hosts' # comment\n"

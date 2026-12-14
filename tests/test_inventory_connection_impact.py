@@ -82,6 +82,32 @@ def test_extensionless_connection_impact(collection):
     }
 
 
+def test_variable_action_args_impact(collection):
+    entry = "plugins/connection/session.py"
+    _write(collection / entry)
+    target = f"{TARGETS}/producer"
+    scenario = f"{MOLECULE}/producer"
+    args = "  args:\n    ansible_connection: acme.cloud.session\n"
+    _write(
+        collection / target / "tasks/main.yml",
+        "- ansible.builtin.add_host:\n    name: test\n" + args,
+    )
+    _write(collection / scenario / "molecule.yml", "driver: {name: default}\n")
+    _write(
+        collection / scenario / "converge.yml",
+        "- hosts: all\n  tasks:\n    - set_fact:\n      args:\n        ansible_connection: session\n",
+    )
+    _write(collection / TARGETS / "other/tasks/main.yml", "- debug:\n" + args)
+    report = compute_impact(
+        collection_root=collection, changed_files=[entry], workers=1
+    )
+    assert report.integration_targets == [target]
+    assert report.molecule_scenarios == [scenario]
+    assert report.reasons == {
+        root: [f"plugin:acme.cloud.session via {entry}"] for root in [target, scenario]
+    }
+
+
 def test_plain_yaml_inventory_and_shared_helper(collection):
     root = collection
     helper = "plugins/inventory_utils/_base.py"

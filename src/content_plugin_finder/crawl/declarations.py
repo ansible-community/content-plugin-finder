@@ -24,14 +24,13 @@ _TASK_LISTS = {
     "rescue",
     "always",
 }
-_VARIABLE_SOURCES = {
-    "vars",
-    "roles",
+_VARIABLE_ACTIONS = {
     "set_fact",
     "ansible.builtin.set_fact",
     "add_host",
     "ansible.builtin.add_host",
 }
+_VARIABLE_SOURCES = {"vars", "roles"} | _VARIABLE_ACTIONS
 _JINJA = re.compile(r"{#.*?#}|{%.*?%}|{{.*?}}", re.DOTALL)
 
 
@@ -65,6 +64,11 @@ def _yaml_findings(path: Path, document: object) -> Iterator[Finding]:
             continue
         for key, value, line in node.entries:
             if isinstance(value, (dict, list)):
+                if executable and key == "args":
+                    # A task can put its action's arguments before the action key.
+                    if isinstance(value, dict) and _VARIABLE_ACTIONS & node.keys():
+                        pending.append((value, False))
+                    continue
                 if (
                     executable
                     and key not in _TASK_LISTS

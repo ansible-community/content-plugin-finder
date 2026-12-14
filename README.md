@@ -150,6 +150,10 @@ plugin: vmware.vmware.vms
 ansible_connection=amazon.aws.aws_ssm
 ```
 
+For `add_host` and `set_fact`, including their `ansible.builtin` forms, the
+finder reads `ansible_connection` both under the action and in the task's
+separate `args` mapping.
+
 Discovery is static. The finder reads literal names in `.j2` templates without
 rendering Jinja or executing scripts. When standalone Jinja control lines
 separate literal declarations, a change to a plugin in either branch can
