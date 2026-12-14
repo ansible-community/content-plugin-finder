@@ -112,6 +112,50 @@ def test_conditional_template_ignores_computed_and_vaulted_alternatives(tmp_path
     assert report.connections[0].locations[0].line == 4
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "group_vars/all",
+        "host_vars/server",
+        "group_vars/all/network",
+        "tasks/main",
+        "handlers/main",
+    ],
+)
+def test_extensionless_yaml_matches_yml(tmp_path, path):
+    source = tmp_path / path
+    source.parent.mkdir(parents=True)
+    if source.parent.name in {"tasks", "handlers"}:
+        body = "- debug: {}\n  connection: session\n"
+    else:
+        body = "---\nansible_connection: session\n"
+    source.write_text(body)
+    source.with_suffix(".yml").write_text(body)
+    report = Orchestrator().scan([tmp_path], kinds=KINDS).merged()
+    assert [p.name for p in report.connections] == ["session"]
+    assert sorted((loc.path, loc.line) for loc in report.connections[0].locations) == [
+        (str(source), 2),
+        (str(source.with_suffix(".yml")), 2),
+    ]
+
+
+def test_extensionless_yaml_exclusions(tmp_path):
+    for name in [
+        "files/example",
+        "aliases",
+        "runme",
+        "tasks/other",
+        ".hidden/group_vars/all",
+    ]:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("ansible_connection: unrelated\n")
+    (tmp_path / "host_vars").mkdir()
+    (tmp_path / "host_vars/server").write_text("server ansible_connection=ignored\n")
+    report = Orchestrator().scan([tmp_path], kinds=KINDS).merged()
+    assert report.connections == []
+
+
 def test_templates_and_ini_locations(tmp_path):
     (tmp_path / "inventory.yml.j2").write_text(
         "{# plugin: ignored #}\nplugin: 'acme.cloud.hosts' # comment\n"

@@ -110,15 +110,26 @@ def _ini_findings(path: Path, text: str) -> Iterator[Finding]:
                 )
 
 
+def _extensionless_yaml(relative: Path) -> bool:
+    if relative.suffix:
+        return False
+    if relative.name == "main" and relative.parent.name in {"tasks", "handlers"}:
+        return True
+    return any(part in {"group_vars", "host_vars"} for part in relative.parent.parts)
+
+
 def _scan_declarations(ctx: CrawlContext) -> Iterator[Finding]:
     for path in sorted(ctx.root.rglob("*")):
+        relative = path.relative_to(ctx.root)
         suffix = path.suffix.lower()
-        if suffix not in YAML_SUFFIXES | {".ini", ".j2"} and path.name not in {
-            "inventory",
-            "hosts",
-        }:
+        inventory = path.name in {"inventory", "hosts"}
+        if (
+            suffix not in YAML_SUFFIXES | {".ini", ".j2"}
+            and not inventory
+            and not _extensionless_yaml(relative)
+        ):
             continue
-        if any(part.startswith(".") for part in path.relative_to(ctx.root).parts):
+        if any(part.startswith(".") for part in relative.parts):
             continue
         if not path.is_file() or not path.resolve().is_relative_to(ctx.root):
             continue
@@ -138,7 +149,7 @@ def _scan_declarations(ctx: CrawlContext) -> Iterator[Finding]:
         # A plain .j2, hosts or inventory file can be YAML or INI. Prefer
         # structured YAML so examples inside comments and scalars stay inert.
         maybe_ini = (
-            suffix not in YAML_SUFFIXES
+            (inventory or suffix == ".j2")
             and not path.name.lower().endswith((".yml.j2", ".yaml.j2"))
             and "ansible_connection" in text
         )

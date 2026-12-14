@@ -58,6 +58,30 @@ def test_conditional_template_impact(collection):
             }
 
 
+def test_extensionless_connection_impact(collection):
+    entry = "plugins/connection/session.py"
+    _write(collection / entry)
+    targets = collection / TARGETS
+    for path in [
+        "group/group_vars/all",
+        "host/host_vars/server",
+        "other/files/example",
+    ]:
+        _write(targets / path, "ansible_connection: acme.cloud.session\n")
+    for path in ["task/tasks/main", "handler/handlers/main"]:
+        _write(targets / path, "- debug: {}\n  connection: acme.cloud.session\n")
+    report = compute_impact(
+        collection_root=collection, changed_files=[entry], workers=1
+    )
+    assert report.integration_targets == [
+        f"{TARGETS}/{name}" for name in ["group", "handler", "host", "task"]
+    ]
+    assert report.reasons == {
+        target: [f"plugin:acme.cloud.session via {entry}"]
+        for target in report.integration_targets
+    }
+
+
 def test_plain_yaml_inventory_and_shared_helper(collection):
     root = collection
     helper = "plugins/inventory_utils/_base.py"

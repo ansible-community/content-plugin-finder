@@ -133,7 +133,9 @@ The `inventories` and `connections` arrays in merged and per-directory JSON
 include the original names and source locations.
 
 The finder scans YAML files in each root, including `files/`, playbooks and
-Molecule inventory variables. It also reads INI group and host assignments in
+Molecule inventory variables. It reads extensionless YAML files under
+`group_vars/` and `host_vars/` and the entry points `tasks/main` and
+`handlers/main`. It also reads INI group and host assignments in
 `.ini` files, `hosts`, `inventory` and inventory templates. For example, the
 following declarations each identify a plugin in a different source file.
 
