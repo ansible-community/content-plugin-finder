@@ -56,6 +56,9 @@ class CollectionGraph:
     # collection-relative file -> plugin FQCNs that depend on it (entry or transitive)
     file_to_plugins: dict[str, list[str]] = field(default_factory=dict)
 
+    # Keep kinds separate for impact, even if graph output groups providers by FQCN.
+    file_to_plugin_keys: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+
     def resolve(self, name: str) -> PluginResolution | None:
         """Look up by FQCN, or short name aliased to ``{collection}.{short}``."""
         if name in self.resolved:
@@ -120,13 +123,12 @@ def _match_import_to_known(
 
 
 def _transitive_deps(
-    entry_qualnames: list[str],
+    entry_qualnames: set[str],
     imports_map: dict[str, list[str]],
     known: dict[str, str],
     prefix: str,
-) -> tuple[list[str], list[str]]:
-    """Return sorted (depends_on_qualnames, depends_on_files) excluding entries themselves."""
-    entry_set = set(entry_qualnames)
+) -> set[str]:
+    """Return collection-local dependency qualnames excluding the entries."""
     seen: set[str] = set()
     queue: deque[str] = deque(entry_qualnames)
 
@@ -134,14 +136,12 @@ def _transitive_deps(
         current = queue.popleft()
         for imported in imports_map.get(current, []):
             matched = _match_import_to_known(imported, known, prefix)
-            if matched is None or matched in entry_set or matched in seen:
+            if matched is None or matched in entry_qualnames or matched in seen:
                 continue
             seen.add(matched)
             queue.append(matched)
 
-    qualnames = sorted(seen)
-    files = sorted({known[q] for q in qualnames if q in known})
-    return qualnames, files
+    return seen
 
 
 def _primary_kind(files: list[PluginFile]) -> str:
@@ -172,42 +172,41 @@ def _build_resolved(
     collection: str,
     plugins: list[PluginFile],
     imports_map: dict[str, list[str]],
-) -> dict[str, PluginResolution]:
-    """Build resolutions keyed only by FQCN (``{collection}.{plugin}``)."""
+) -> tuple[dict[str, PluginResolution], dict[str, list[tuple[str, str]]]]:
+    """Resolve imports per kind, then combine them for the public FQCN view."""
     prefix = f"ansible_collections.{collection}."
     known = _known_module_qualnames(plugins)
-
     by_fqcn: dict[str, list[PluginFile]] = defaultdict(list)
     for plugin in plugins:
         for name in plugin.names:
             by_fqcn[name].append(plugin)
 
     resolved: dict[str, PluginResolution] = {}
+    reverse: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for fqcn, files in by_fqcn.items():
-        uniq: dict[str, PluginFile] = {p.qualname: p for p in files}
-        file_list = list(uniq.values())
-        entry_qualnames = sorted(uniq.keys())
-        entry_files = sorted(p.relpath for p in file_list)
-        deps_q, deps_f = _transitive_deps(entry_qualnames, imports_map, known, prefix)
+        providers: dict[str, set[str]] = defaultdict(set)
+        for plugin in files:
+            kind = "module" if plugin.kind in {"modules", "action"} else plugin.kind
+            providers[kind].add(plugin.qualname)
+
+        entries = {p.qualname for p in files}
+        dependencies: set[str] = set()
+        for kind, names in providers.items():
+            deps = _transitive_deps(names, imports_map, known, prefix)
+            dependencies.update(deps)
+            for qualname in names | deps:
+                reverse[known[qualname].replace("\\", "/")].add((kind, fqcn))
+
+        dependencies -= entries
         resolved[fqcn] = PluginResolution(
             name=fqcn,
-            kind=_primary_kind(file_list),
-            entry_files=entry_files,
-            entry_qualnames=entry_qualnames,
-            depends_on_qualnames=deps_q,
-            depends_on_files=deps_f,
+            kind=_primary_kind(files),
+            entry_files=sorted(known[q] for q in entries),
+            entry_qualnames=sorted(entries),
+            depends_on_qualnames=sorted(dependencies),
+            depends_on_files=sorted({known[q] for q in dependencies}),
         )
-    return resolved
-
-
-def _build_file_to_plugins(
-    resolved: dict[str, PluginResolution],
-) -> dict[str, list[str]]:
-    mapping: dict[str, set[str]] = defaultdict(set)
-    for fqcn, res in resolved.items():
-        for path in (*res.entry_files, *res.depends_on_files):
-            mapping[path.replace("\\", "/")].add(fqcn)
-    return {path: sorted(plugins) for path, plugins in sorted(mapping.items())}
+    return resolved, {path: sorted(keys) for path, keys in sorted(reverse.items())}
 
 
 def build_collection_graph(collection_root: Path) -> CollectionGraph:
@@ -303,8 +302,11 @@ def build_collection_graph(collection_root: Path) -> CollectionGraph:
     for key, value in name_index.items():
         name_index[key] = sorted(set(value))
 
-    resolved = _build_resolved(collection, plugins, imports_map)
-    file_to_plugins = _build_file_to_plugins(resolved)
+    resolved, file_to_plugin_keys = _build_resolved(collection, plugins, imports_map)
+    file_to_plugins = {
+        path: sorted({name for _, name in keys})
+        for path, keys in file_to_plugin_keys.items()
+    }
 
     return CollectionGraph(
         collection=collection,
@@ -315,6 +317,7 @@ def build_collection_graph(collection_root: Path) -> CollectionGraph:
         name_index=dict(sorted(name_index.items())),
         resolved=resolved,
         file_to_plugins=file_to_plugins,
+        file_to_plugin_keys=file_to_plugin_keys,
     )
 
 

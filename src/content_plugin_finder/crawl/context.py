@@ -6,6 +6,8 @@ from typing import Any
 
 import yaml
 
+from content_plugin_finder.models import Finding
+
 YAML_SUFFIXES = {".yml", ".yaml"}
 
 
@@ -23,6 +25,7 @@ class CrawlContext:
     yaml_scalars: list[YamlScalar] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     parent: Path | None = None
+    declarations: list[Finding] | None = None
 
 
 def iter_yaml_files(root: Path) -> list[Path]:

@@ -39,6 +39,10 @@ class CrawlerRegistry:
 
 
 def _build_default_registry() -> CrawlerRegistry:
+    from content_plugin_finder.crawl.declarations import (
+        ConnectionCrawler,
+        InventoryCrawler,
+    )
     from content_plugin_finder.crawl.filters import FilterCrawler
     from content_plugin_finder.crawl.lookups import LookupCrawler
     from content_plugin_finder.crawl.modules import ModuleCrawler
@@ -49,6 +53,8 @@ def _build_default_registry() -> CrawlerRegistry:
     registry.register(FilterCrawler())
     registry.register(LookupCrawler())
     registry.register(RoleCrawler())
+    registry.register(InventoryCrawler())
+    registry.register(ConnectionCrawler())
     return registry
 
 

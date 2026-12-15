@@ -16,7 +16,6 @@ from content_plugin_finder.impact.content_index import (
     ContentIndex,
     build_content_index,
     classify_root,
-    roots_using_plugins,
     roots_using_roles,
 )
 from content_plugin_finder.models import PluginKind
@@ -201,17 +200,13 @@ def compute_impact(
                     reasons[rel_root].append(reason)
 
         # 2) Collection Python / plugin file → plugins → content roots
-        plugins = graph.plugins_for_file(changed)
-        for plugin in plugins:
+        for key in graph.file_to_plugin_keys.get(changed, ()):
+            _, plugin = key
             affected_plugins.add(plugin)
-        if plugins:
-            for root, matched in roots_using_plugins(
-                content_index, set(plugins)
-            ).items():
-                for plugin in matched:
-                    reason = f"plugin:{plugin} via {changed}"
-                    if reason not in reasons[root]:
-                        reasons[root].append(reason)
+            for root in content_index.plugin_key_to_roots.get(key, ()):
+                reason = f"plugin:{plugin} via {changed}"
+                if reason not in reasons[root]:
+                    reasons[root].append(reason)
 
     role_paths = normalized_files + [
         _normalize_rel(path) for path in role_rename_sources

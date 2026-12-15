@@ -2,11 +2,7 @@ from __future__ import annotations
 
 import json
 
-from content_plugin_finder.models import DirectoryReport, NamedPlugin, ScanReport
-
-
-def _names_lines(kind: str, plugins: list[NamedPlugin]) -> list[str]:
-    return [f"{kind}: {plugin.name}" for plugin in plugins]
+from content_plugin_finder.models import DirectoryReport, ScanReport
 
 
 def format_text(report: ScanReport, *, by_directory: bool = False) -> str:
@@ -22,12 +18,11 @@ def format_text(report: ScanReport, *, by_directory: bool = False) -> str:
 
 
 def _format_dir(dir_report: DirectoryReport) -> list[str]:
-    lines: list[str] = []
-    lines.extend(_names_lines("module", dir_report.modules))
-    lines.extend(_names_lines("filter", dir_report.filters))
-    lines.extend(_names_lines("lookup", dir_report.lookups))
-    lines.extend(_names_lines("role", dir_report.roles))
-    return lines
+    return [
+        f"{kind}: {plugin.name}"
+        for kind, plugins in dir_report.groups().items()
+        for plugin in plugins
+    ]
 
 
 def format_json(report: ScanReport, *, by_directory: bool = False) -> str:

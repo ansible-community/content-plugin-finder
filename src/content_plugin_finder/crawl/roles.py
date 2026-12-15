@@ -11,6 +11,7 @@ from typing import Any
 import yaml
 
 from content_plugin_finder.collection.galaxy import read_collection_fqcn
+from content_plugin_finder.crawl.ansible_yaml import load_documents
 from content_plugin_finder.crawl.base import Crawler
 from content_plugin_finder.crawl.context import CrawlContext
 from content_plugin_finder.models import Finding, PluginKind
@@ -62,22 +63,6 @@ class _VariableImport:
     candidates: tuple[str | None, ...]
     # None means dynamic/invalid filters: ownership is known, payloads are not.
     directory_options: _DirectoryOptions | None = None
-
-
-class _RoleLoader(yaml.SafeLoader):
-    """Read Ansible YAML without evaluating templates or decrypting vaults."""
-
-    def construct_unsafe(self, node: yaml.Node) -> Any:
-        if isinstance(node, yaml.SequenceNode):
-            return self.construct_yaml_seq(node)
-        if isinstance(node, yaml.MappingNode):
-            return self.construct_yaml_map(node)
-        return self.construct_scalar(node)
-
-
-_RoleLoader.add_constructor("!unsafe", _RoleLoader.construct_unsafe)
-# Encrypted values are opaque and must never become role names or import paths.
-_RoleLoader.add_constructor("!vault", lambda loader, node: None)
 
 
 def _is_role_metadata(path: Path) -> bool:
@@ -486,9 +471,7 @@ class _ParsedReferences:
 def _parse_source(path: Path) -> _ParsedReferences:
     result = _ParsedReferences(set(), set(), set())
     try:
-        documents = list(
-            yaml.load_all(path.read_text(encoding="utf-8"), Loader=_RoleLoader)
-        )
+        documents = load_documents(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, yaml.YAMLError):
         return result
     for document in documents:

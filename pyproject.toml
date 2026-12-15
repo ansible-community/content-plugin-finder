@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "content-plugin-finder"
 version = "0.3.0"
-description = "Find Ansible modules, filters, and lookups used in scenario/target directories"
+description = "Find Ansible modules, filters, lookups, inventory and connection plugins, and roles used by Molecule scenarios and integration targets"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

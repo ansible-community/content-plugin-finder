@@ -1,11 +1,11 @@
-# content-plugin-finder: Ansible modules, filters, lookups, and roles
+# content-plugin-finder
 
 > **Unsupported prototype.** This repository is an early experiment under
 > active development. APIs, CLI flags, and behavior may change without notice.
 > There is no support commitment, stability guarantee, or production readiness
 > claim. Use at your own risk.
 
-Find Ansible **modules**, **filters**, **lookups**, and **roles** used in directories such as Molecule scenarios or ansible-test integration targets, and map git changes to molecule scenarios / ansible-test integration targets that should run.
+Find Ansible **modules**, **filters**, **lookups**, **inventory plugins**, **connection plugins**, and **roles** in test content. Map Git changes to the Molecule scenarios and ansible-test integration targets that should run.
 
 Uses a pluggable [**crawler subsystem**](#crawler-subsystem).
 
@@ -77,6 +77,7 @@ No npm build. The file picker works with `file://` (browsers block `fetch` of lo
 content-plugin-finder path/to/scenario [path/to/target ...]
 content-plugin-finder --format json --by-directory path/to/scenario
 content-plugin-finder --types module,filter path/to/scenario
+content-plugin-finder --types inventory,connection --by-directory path/to/target
 content-plugin-finder --types role path/to/scenario
 content-plugin-finder --list-crawlers
 
@@ -105,12 +106,14 @@ Static playbook and task imports stay inside each scan root by default. Passing
 
 ## Crawler subsystem
 
-| Crawler  | Kind   | Source                                                                                      |
-| -------- | ------ | ------------------------------------------------------------------------------------------- |
-| `module` | module | ansible-content-capture task/module trees                                                   |
-| `filter` | filter | Jinja pipes in YAML scalars                                                                 |
-| `lookup` | lookup | ACC lookup/query tasks + Jinja `lookup()` / `query()`                                       |
-| `role`   | role   | Role declarations, metadata dependencies, and variable imports from roles in the collection |
+| Crawler      | Kind       | Source                                                                                                     |
+| ------------ | ---------- | ---------------------------------------------------------------------------------------------------------- |
+| `module`     | module     | ansible-content-capture task/module trees                                                                  |
+| `filter`     | filter     | Jinja pipes in YAML scalars                                                                                |
+| `lookup`     | lookup     | ACC lookup/query tasks + Jinja `lookup()` / `query()`                                                      |
+| `role`       | role       | Role declarations, metadata dependencies, and variable imports from roles in the collection                |
+| `inventory`  | inventory  | Top-level `plugin:` declarations in YAML inventory sources and templates                                   |
+| `connection` | connection | Play, block and task `connection:` keywords and `ansible_connection` variables in YAML and INI inventories |
 
 Modules and action plugins are reported together as modules (not distinguishable from content alone).
 
@@ -122,6 +125,10 @@ Role findings appear as `role: <name>` in text output and in the `roles` array
 of merged and per-directory JSON reports. They retain short or fully qualified
 names and include the source YAML file path. Impact analysis consumes these
 findings to build its role-to-scenario/target index.
+
+The inventory and connection crawlers run by default. See the
+[inventory and connection guide](docs/inventory-connection-crawling.md) for
+supported declarations and report formats.
 
 ## Collection import graph
 
@@ -137,16 +144,18 @@ Output is **per plugin** (FQCN): entry files (module + action when both exist) p
 **transitive** in-collection dependency closure (`depends_on_files`). Direct
 file→import edges remain available in the JSON under `plugins` / `imports`.
 
-Plugin identity is always the **FQCN** `{namespace}.{name}.{plugin}` from `galaxy.yml`
-plus the short plugin name (e.g. `ansible.platform.application`).
+The graph groups plugins by **FQCN** `{namespace}.{name}.{plugin}` using the
+collection identity from `galaxy.yml` and the short plugin name.
 `--plugin application` is accepted as a short alias and resolved to that FQCN.
 
-| Kind   | Short name source (then prefixed with collection FQCN)                           |
-| ------ | -------------------------------------------------------------------------------- |
-| module | `DOCUMENTATION` `module:` / file stem                                            |
-| action | `ActionModule.MODULE_NAME`, else matching `plugins/modules/<stem>.py`, else stem |
-| filter | keys from `FilterModule.filters()` (one file may expose many filters)            |
-| lookup | `DOCUMENTATION` `name:` / file stem                                              |
+| Kind       | Short name source (then prefixed with collection FQCN)                           |
+| ---------- | -------------------------------------------------------------------------------- |
+| module     | `DOCUMENTATION` `module:` / file stem                                            |
+| action     | `ActionModule.MODULE_NAME`, else matching `plugins/modules/<stem>.py`, else stem |
+| filter     | keys from `FilterModule.filters()` (one file may expose many filters)            |
+| lookup     | `DOCUMENTATION` `name:` / file stem                                              |
+| inventory  | File stem under `plugins/inventory/`                                             |
+| connection | File stem under `plugins/connection/`                                            |
 
 ## Impact (git changes → tests to run)
 
@@ -224,7 +233,7 @@ git changed files
         ├─ roles/<role>/...          → collection role FQCN
         │       │
         │       └─ role index → molecule scenarios / integration targets
-        └─ collection .py            → file_to_plugins → plugin FQCNs
+        └─ collection .py            → plugin kinds and FQCNs
                 │
                 └─ content index → molecule scenarios / integration targets
 ```
@@ -233,6 +242,16 @@ Direct path matches cover scenario and integration-target edits themselves, not 
 plugin→content reverse mapping. Shared files under a `molecule/` directory (outside
 any scenario) select every discovered molecule scenario. Deleted paths are included
 in the git diff (`ACMRD`).
+
+### Inventory and connection impact
+
+Changes to inventory or connection plugins select the Molecule scenarios and
+integration targets that declare them. Matching uses both plugin kind and
+FQCN, so a connection change does not select a same-named lookup. Integration
+targets also inherit these declarations through `needs/target/<name>` dependencies.
+
+See the [inventory and connection guide](docs/inventory-connection-crawling.md)
+for supported declarations, examples, and static-analysis limits.
 
 ### Role-aware selection
 
