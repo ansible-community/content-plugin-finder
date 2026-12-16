@@ -100,14 +100,14 @@ def _molecule_roots_from_index(content_index: ContentIndex) -> list[str]:
 def _path_prefix_hits(
     changed: str,
     content_index: ContentIndex,
+    parent: Path,
 ) -> list[tuple[str, str, str]]:
-    """Resolve molecule/integration roots from path layout alone.
+    """Resolve molecule/integration roots missed during discovery.
 
     Returns list of ``(root_relpath, kind, reason)``.
 
     - ``…/molecule/<scenario>/…`` → that scenario
-    - ``…/molecule/<shared-file>`` or ``…/molecule/.<dir>/…`` → all discovered
-      molecule scenarios (shared molecule config)
+    - Shared paths under ``molecule/`` → all discovered molecule scenarios
     - ``…/tests/integration/targets/<target>/…`` → that target
     """
     parts = changed.split("/")
@@ -134,17 +134,19 @@ def _path_prefix_hits(
     if not rest:
         return hits
 
-    # Shared: file directly under molecule/, or a dot-dir sibling (e.g. .config)
-    shared = len(rest) == 1 or rest[0].startswith(".")
-    if shared:
-        reason = f"changed:{changed} (shared molecule)"
-        for rel_root in _molecule_roots_from_index(content_index):
-            hits.append((rel_root, "molecule", reason))
+    # A real scenario may be deeper than the configured discovery depth.
+    rel_root = "/".join(parts[: mi + 2])
+    if (
+        len(rest) > 1
+        and not rest[0].startswith(".")
+        and (parent / rel_root / "molecule.yml").is_file()
+    ):
+        hits.append((rel_root, "molecule", f"changed:{changed}"))
         return hits
 
-    # Scenario-local: molecule/<scenario>/…
-    rel_root = "/".join(parts[: mi + 2])
-    hits.append((rel_root, "molecule", f"changed:{changed}"))
+    reason = f"changed:{changed} (shared molecule)"
+    for root in _molecule_roots_from_index(content_index):
+        hits.append((root, "molecule", reason))
     return hits
 
 
@@ -194,7 +196,9 @@ def compute_impact(
                 reasons[direct_root].append(reason)
         else:
             # 1b) Path-prefix fallback (and shared molecule → all molecule roots)
-            for rel_root, kind, reason in _path_prefix_hits(changed, content_index):
+            for rel_root, kind, reason in _path_prefix_hits(
+                changed, content_index, parent
+            ):
                 _ensure_root(content_index, parent, rel_root, kind)
                 if reason not in reasons[rel_root]:
                     reasons[rel_root].append(reason)
