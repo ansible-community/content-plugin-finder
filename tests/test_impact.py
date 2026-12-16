@@ -201,13 +201,20 @@ def test_impact_path_prefix_when_depth_too_low(tmp_path: Path):
 
 def test_impact_shared_molecule_selects_all_scenarios(tmp_path: Path):
     root = _mini_collection(tmp_path)
-    (root / "extensions" / "molecule" / "requirements.yml").write_text(
-        "collections: []\n",
-        encoding="utf-8",
-    )
+    changed = [
+        "extensions/molecule/requirements.yml",
+        "extensions/molecule/inventory/hosts.yml",
+        "extensions/molecule/resources/create.yml",
+        "extensions/molecule/resources/playbooks/create.yml",
+        "extensions/molecule/custom/shared.yml",
+    ]
+    for path in changed:
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).touch()
+    changed.append("extensions/molecule/deleted/molecule.yml")
     report = compute_impact(
         collection_root=root,
-        changed_files=["extensions/molecule/requirements.yml"],
+        changed_files=changed,
         parent=root,
     )
     assert set(report.molecule_scenarios) == {
@@ -216,7 +223,9 @@ def test_impact_shared_molecule_selects_all_scenarios(tmp_path: Path):
     }
     assert report.integration_targets == []
     for root_rel in report.molecule_scenarios:
-        assert any(r.endswith("(shared molecule)") for r in report.reasons[root_rel])
+        assert set(report.reasons[root_rel]) == {
+            f"changed:{path} (shared molecule)" for path in changed
+        }
 
 
 def test_impact_scenario_local_still_only_that_scenario(tmp_path: Path):
